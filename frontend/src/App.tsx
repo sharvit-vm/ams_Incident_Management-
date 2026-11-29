@@ -838,12 +838,20 @@ function ApprovalDialog({
         <Typography className="approval-summary">{approval?.issue_summary ?? 'No remediation plan selected.'}</Typography>
         <Box className="approval-grid">
           <Meta label="Severity" value={approval?.severity ?? 'N/A'} />
-          <Meta label="Confidence" value={approval ? `${Math.round(approval.confidence * 100)}%` : 'N/A'} />
+          <Meta label="Confidence" value={approval?.agent_type === 'infrastructure_fix' ? 'Not scored' : approval ? `${Math.round(approval.confidence * 100)}%` : 'N/A'} />
           <Meta label="Recommended action" value={approval?.recommended_action ?? 'N/A'} />
           <Meta label="Expected impact" value={approval?.expected_impact ?? 'N/A'} />
           <Meta label="Execution time" value={approval?.estimated_execution_time ?? 'N/A'} />
           <Meta label="Risk level" value={approval?.risk_level ?? 'N/A'} />
+          {approval?.agent_type === 'infrastructure_fix' && <Meta label="Approval expires" value={String(approval.execution_context?.expires_at ?? 'Not specified')} />}
         </Box>
+        {approval?.agent_type === 'infrastructure_fix' && <Box sx={{ mt: 2 }}>
+          <Typography variant="subtitle2">Verified target</Typography>
+          <Box component="pre" sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontSize: 12 }}>{JSON.stringify(approval.execution_context?.target ?? {}, null, 2)}</Box>
+          <Typography variant="subtitle2">Investigation evidence</Typography>
+          <Box component="pre" sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: 220, overflow: 'auto', fontSize: 12 }}>{JSON.stringify(approval.evidence ?? [], null, 2)}</Box>
+          <Alert severity="info">Infrastructure execution is not configured yet. This proposal can be reviewed or rejected; approval is disabled.</Alert>
+        </Box>}
         <Divider className="approval-divider" />
         <TextField
           label="Approver email"
@@ -869,7 +877,7 @@ function ApprovalDialog({
       <DialogActions className="approval-actions">
         <Button onClick={onClose} startIcon={<CloseOutlinedIcon />} disabled={pending}>Close</Button>
         <Button onClick={onReject} color="inherit" startIcon={<WarningAmberOutlinedIcon />} disabled={pending}>Reject</Button>
-        <Button onClick={onApprove} variant="contained" startIcon={<CheckOutlinedIcon />} disabled={pending || !approval}>Approve</Button>
+        <Button onClick={onApprove} variant="contained" startIcon={<CheckOutlinedIcon />} disabled={pending || !approval || approval.agent_type === 'infrastructure_fix'}>Approve</Button>
       </DialogActions>
     </Dialog>
   );

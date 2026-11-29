@@ -745,6 +745,7 @@ def build_intake_categorisation_workflow():
                         target_hint=event.configuration_item,
                         environment=event.impacted_environment or event.environment,
                         session_id=state.get("workflow_session_id", ""),
+                        source_platform=state.get("source", "unknown"),
                     )
                 else:
                     fix_request = DBFixRequest(**rca_dict)

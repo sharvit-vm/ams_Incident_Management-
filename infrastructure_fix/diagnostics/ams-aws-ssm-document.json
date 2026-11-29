@@ -1,0 +1,16 @@
+{
+  "schemaVersion": "2.2",
+  "description": "Read-only AMS test application process and service diagnostics",
+  "mainSteps": [
+    {
+      "action": "aws:runShellScript",
+      "name": "readOnlyDiagnostics",
+      "inputs": {
+        "timeoutSeconds": "15",
+        "runCommand": [
+          "/usr/bin/python3 /usr/local/sbin/ams-aws-diagnostics ams-test-app.service"
+        ]
+      }
+    }
+  ]
+}

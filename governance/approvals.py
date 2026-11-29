@@ -72,6 +72,23 @@ class ApprovalStore:
             self._persist(plan)
             return plan
 
+    def create_if_absent(self, plan: RemediationPlan) -> RemediationPlan:
+        """Persist a deterministic plan ID without replacing an existing decision."""
+        with self._lock:
+            from dashboard_state import execution_id
+            plan.session_id = plan.session_id or execution_id.get() or ""
+            plan.updated_at = _now_iso()
+            if self._storage is None:
+                return self._plans.setdefault(plan.approval_id, plan)
+            with self._storage.connection() as db:
+                db.execute("BEGIN IMMEDIATE")
+                db.execute("INSERT OR IGNORE INTO approvals VALUES (?,?)", (plan.approval_id, plan.model_dump_json()))
+                row = db.execute("SELECT data FROM approvals WHERE id=?", (plan.approval_id,)).fetchone()
+                import json
+                saved = RemediationPlan(**json.loads(row["data"]))
+            self._plans[saved.approval_id] = saved
+            return saved
+
     def _persist(self, plan: RemediationPlan) -> None:
         if self._storage:
             self._storage.save_approval(plan.model_dump(mode="json"))
@@ -84,6 +101,8 @@ class ApprovalStore:
             plan = self._require_plan(approval_id)
             if plan.status != "WAITING_FOR_APPROVAL":
                 raise ValueError(f"Plan {approval_id} is not awaiting approval")
+            if plan.agent_type == "infrastructure_fix":
+                raise ValueError("Infrastructure execution and authenticated approval are not configured; this proposal cannot be approved yet")
             updated = plan.model_copy(deep=True)
             updated.status = "APPROVED"
             updated.approved_by = approver
@@ -133,6 +152,8 @@ class ApprovalStore:
             plan = self._require_plan(approval_id)
             if plan.status not in {"WAITING_FOR_APPROVAL", "APPROVED"}:
                 raise ValueError(f"Plan {approval_id} is not approvable in status {plan.status}")
+            if plan.agent_type == "infrastructure_fix":
+                raise ValueError("Infrastructure execution and authenticated approval are not configured; this proposal cannot be approved yet")
             plan.status = "APPROVED"
             plan.approved_by = approver
             plan.approval_reason = reason

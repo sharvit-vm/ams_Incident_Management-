@@ -5,6 +5,7 @@ import os
 from langchain_core.messages import HumanMessage
 
 from infrastructure_fix.evidence import EvidenceCollector
+from infrastructure_fix.approval import create_infrastructure_plan
 from infrastructure_fix.evidence_session import EvidenceSession
 from infrastructure_fix.investigation import build_investigation_agent
 from infrastructure_fix.host_diagnostics import HostDiagnostics
@@ -117,12 +118,18 @@ class InfrastructureFixAgent:
                     candidate, reason = False, "The model assessment does not support capacity pressure."
                 if candidate and not required_evidence.issubset(analysis.evidence_ids):
                     candidate, reason = False, "The model assessment did not cite all evidence required by policy."
+                plan = None
+                if candidate:
+                    plan = create_infrastructure_plan(request=request, target=target, platform=platform,
+                                                      action=action, evidence=evidence, analysis=analysis)
                 return {**result, "status": "INVESTIGATION_COMPLETED", "target": target.model_dump(),
                         "evidence": [e.model_dump(mode="json") for e in evidence], "analysis": analysis.model_dump(),
                         "platform": platform, "candidate_action": action if candidate else None,
                         "scale_out_candidate": candidate if platform == "aws" else False,
                         "candidate_reason": reason,
-                        "next_action": "human_review", "approval_created": False}
+                        "next_action": "human_review", "approval_created": plan is not None,
+                        **({"status": plan.status, "approval_id": plan.approval_id,
+                            "remediation_plan": plan.model_dump(mode="json")} if plan else {})}
         except TargetVerificationError as exc:
             return {**result, "status": "REVIEW_REQUIRED", "reason": str(exc)}
         except Exception as exc:

@@ -7,6 +7,7 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 
 from infrastructure_fix.agent import InfrastructureFixAgent
+from governance.approvals import ApprovalStore
 from infrastructure_fix.models import InfrastructureRequest
 from infrastructure_fix.onprem import OnPremEvidenceCollector, OnPremScope, OnPremTargetResolver, _run_bounded
 from infrastructure_fix.policy import assess_rate_limit_candidate
@@ -92,16 +93,16 @@ def test_onprem_agent_can_only_report_candidate():
         runner = Mock(return_value=json.dumps(_payload()))
         collector = OnPremEvidenceCollector(runner=runner)
         agent = InfrastructureFixAgent(resolver=resolver, collector=collector, model=Mock())
-        request = InfrastructureRequest(incident_id="INC001", environment="performance-simulation", target_hint="test-host")
+        request = InfrastructureRequest(incident_id="INC001", environment="performance-simulation", target_hint="test-host", session_id="test-session")
         model = Mock()
         model.invoke.return_value = {"structured_response": {"assessment": "capacity_pressure_possible", "summary": "Possible endpoint overload", "evidence_ids": ["cpu", "traffic", "host_diagnostics", "rate_limit"]}}
         def build(llm, session, platform):
             model.invoke.side_effect = lambda *args, **kwargs: (session.read("cpu", "traffic", "host_diagnostics", "rate_limit"), {"structured_response": {"assessment": "capacity_pressure_possible", "summary": "Possible endpoint overload", "evidence_ids": ["cpu", "traffic", "host_diagnostics", "rate_limit"]}})[1]
             return model
-        with patch.dict("os.environ", {"INFRA_PLATFORM": "onprem", "INFRA_APP_PROCESS_NAMES": "python"}), patch("observability.agent_trace._get_langfuse_client", return_value=None), patch("infrastructure_fix.agent.build_investigation_agent", side_effect=build):
+        with patch.dict("os.environ", {"INFRA_PLATFORM": "onprem", "INFRA_APP_PROCESS_NAMES": "python"}), patch("observability.agent_trace._get_langfuse_client", return_value=None), patch("infrastructure_fix.approval.approval_store", ApprovalStore()), patch("infrastructure_fix.agent.build_investigation_agent", side_effect=build):
             result = agent.execute(request)
         assert result["candidate_action"] == "enable_prepared_rate_limit"
-        assert result["approval_created"] is False
+        assert result["approval_created"] is True
         assert runner.call_count == 1
 
 

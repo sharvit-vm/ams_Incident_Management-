@@ -2,6 +2,7 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import Mock, patch
 
 from infrastructure_fix.agent import InfrastructureFixAgent
+from governance.approvals import ApprovalStore
 from infrastructure_fix.models import EvidenceRecord, InfrastructureRequest, VerifiedTarget
 from infrastructure_fix.policy import assess_scale_out_candidate as _candidate_guard
 from infrastructure_fix.target_resolver import TargetVerificationError
@@ -21,7 +22,7 @@ def _setup():
         rec("traffic", {"points": points([200, 180, 100, 100])}),
         rec("host_diagnostics", {"processes": [{"name": "python", "cpu_percent": 85}], "services": []}),
     ]
-    request = InfrastructureRequest(incident_id="INC001", environment="performance-simulation", target_hint=target.instance_id)
+    request = InfrastructureRequest(incident_id="INC001", environment="performance-simulation", target_hint=target.instance_id, session_id="test-session")
     return target, evidence, request
 
 
@@ -98,11 +99,11 @@ def test_investigator_uses_verified_evidence_without_aws_write():
     def build(model, session, platform):
         model_agent.invoke.side_effect = lambda *args, **kwargs: (session.read("cpu", "traffic", "group", "target_health", "host_diagnostics"), {"structured_response": {"assessment": "capacity_pressure_possible", "summary": "Capacity pressure is possible.", "evidence_ids": ["cpu", "traffic", "group", "target_health", "host_diagnostics"]}})[1]
         return model_agent
-    with patch.dict("os.environ", {"INFRA_APP_PROCESS_NAMES": "python"}), patch("observability.agent_trace._get_langfuse_client", return_value=None), patch("infrastructure_fix.agent.build_investigation_agent", side_effect=build):
+    with patch.dict("os.environ", {"INFRA_APP_PROCESS_NAMES": "python"}), patch("observability.agent_trace._get_langfuse_client", return_value=None), patch("infrastructure_fix.approval.approval_store", ApprovalStore()), patch("infrastructure_fix.agent.build_investigation_agent", side_effect=build):
         result = agent.execute(request)
-    assert result["status"] == "INVESTIGATION_COMPLETED"
+    assert result["status"] == "WAITING_FOR_APPROVAL"
     assert result["scale_out_candidate"] is True
-    assert result["approval_created"] is False
+    assert result["approval_created"] is True
     resolver.resolve.assert_called_once_with(target.instance_id)
     assert collector.collect_kind.call_count == 5
 

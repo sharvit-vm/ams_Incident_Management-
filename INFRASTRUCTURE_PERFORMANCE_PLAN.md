@@ -73,17 +73,19 @@ For this demonstration, keep any independent automatic scaling policies from com
 | `get_process_and_service_summary` | Optional Systems Manager diagnostic document: bounded CPU/process and service-health summaries if needed to distinguish application load from another process. |
 
 - [x] Implement structured, bounded read-only adapters with timeouts and explicit errors. A trusted decision layer enforces tool scope; no arbitrary LLM-generated AWS calls or shell commands.
-- [x] Implement an optional fixed-document SSM diagnostic adapter with a pinned document version, bounded runtime and sanitized output. The reviewed read-only AWS document and scoped IAM permissions still need to be provisioned and tested.
+- [x] Implement an optional fixed-document SSM diagnostic adapter with a pinned document version, bounded runtime and sanitized output. A fixed Linux diagnostic script and SSM document are included; review, provisioning, scoped IAM and live validation remain outstanding.
 - [ ] Correlate high CPU, request load, application/process data, latency and group/target health. Do not infer that scaling will help from CPU alone.
 - [ ] Propose scaling only when evidence supports capacity pressure, the group is eligible and capacity limits permit it; otherwise report uncertainty or request human investigation.
 - [ ] Extend fake-client tests to cover unrelated CPU consumers, full groups and all other operational cases; verify real AWS dimensions, IAM and telemetry on the designated test environment.
 
-**Current state:** The agent produces a traceable investigation and a preliminary scale-out candidate flag, or explains why investigation cannot proceed. It does not create a proposal or change AWS resources. Process-level evidence requires a separately provisioned fixed SSM document; a calculated error rate and live AWS validation remain outstanding.
+**Current state:** The agent produces a traceable investigation and, when the deterministic policy permits, an expiring review plan. Infrastructure approval and execution remain disabled pending authenticated identity and a safe executor. Process-level evidence requires deployment of the fixed SSM document and diagnostic script; a calculated error rate and live AWS validation remain outstanding.
 
 ## Phase 3: Human approval, controlled execution, verification
 
-- [ ] Create a `RemediationPlan` using the existing approval store with incident, evidence, verified group/region, current and proposed desired capacities, expected impact, cost implication, risks, expiry, and verification/cleanup approach.
-- [ ] Make the actual plan and approval ID visible in the dashboard. Investigate the distinction between categorization review and remediation approval.
+- [x] Create an idempotent `RemediationPlan` using the existing approval store when the investigation supports an infrastructure action. The plan contains incident, evidence, verified target, action, expected impact and expiry.
+- [x] Show the plan target, evidence and expiry in the dashboard. Approval is deliberately disabled until an authenticated approval mechanism and infrastructure executor exist; rejection is available through the existing flow.
+- [ ] Establish the authenticated approval identity and authorization approach. The existing API accepts a caller-supplied approver string and is not sufficient to authorize infrastructure changes.
+- [ ] Investigate the distinction between categorization review and remediation approval for `INC0010185` in the running environment.
 - [ ] Register an infrastructure executor with permissions limited to `autoscaling:SetDesiredCapacity` for the designated test group. The agent itself remains read-only.
 - [ ] On approval, re-read identity, tags, current capacity, min/max, target health, scaling activities and policy state. Stop if the approval is stale, capacity changed, the group is already scaling, a policy conflicts, or the expected 1 -> 2 transition is no longer valid.
 - [ ] Bound the change to an approved increment of one and the configured maximum. Make approval consumption and execution idempotent; handle timeouts and uncertain AWS responses by re-reading actual state, never blindly repeating an increase.
@@ -155,4 +157,4 @@ For this demonstration, keep any independent automatic scaling policies from com
 
 ## Immediate next action
 
-Complete investigation coverage and validate the AWS integration in the designated test environment, then build the approval proposal and separate executor. The separate `ams-incident-agent` and `applications` repositories support the log-error flow and are not required for this direct performance-alert demonstration.
+Complete authenticated approval and the separate executor, and validate the investigation and remediation integrations in the designated test environment. The separate `ams-incident-agent` and `applications` repositories support the log-error flow and are not required for this direct performance-alert demonstration.

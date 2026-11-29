@@ -13,6 +13,7 @@ class InfrastructureRequest(BaseModel):
     target_hint: str | None = None
     environment: str | None = None
     session_id: str = ""
+    source_platform: str = "unknown"
 
 
 class VerifiedTarget(BaseModel):
