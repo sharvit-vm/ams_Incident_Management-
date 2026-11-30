@@ -297,18 +297,20 @@ def _semantic_validation_warnings(event: ErrorEvent, prefetch_context: dict, res
         if not any(str(item).strip() for item in facts.execution_path):
             warnings.append("Structured RCA facts do not describe an execution path.")
 
-    # Codefix is constrained to the primary RCA file. A suggestion that names
-    # only an upstream caller can make the model patch the wrong boundary even
-    # when the failing dereference was localized correctly.
+    # A caller-only fix still needs scrutiny unless that file is explicitly
+    # proposed for a multi-file edit and backed by source citations.
     buggy_path = Path((result.buggy_file or "").replace("\\", "/"))
     buggy_name = buggy_path.name.lower()
     suggestion = (result.fix_suggestion or "").lower()
+    proposed = {p.replace("\\", "/") for p in (result.proposed_edit_files or [])}
+    cited = {c.file_path.replace("\\", "/") for c in facts.citations}
     for affected_file in result.affected_files or []:
         affected_path = Path(affected_file.replace("\\", "/"))
         affected_name = affected_path.name.lower()
         mentions_affected = bool(re.search(r"\b" + re.escape(affected_path.stem.lower()) + r"\b", suggestion)) if affected_path.stem else False
         mentions_buggy = bool(re.search(r"\b" + re.escape(buggy_path.stem.lower()) + r"\b", suggestion)) if buggy_path.stem else False
-        if affected_name and affected_name != buggy_name and mentions_affected and not mentions_buggy:
+        explicit_and_cited = affected_file.replace("\\", "/") in proposed and affected_file.replace("\\", "/") in cited
+        if affected_name and affected_name != buggy_name and mentions_affected and not mentions_buggy and not explicit_and_cited:
             warnings.append(
                 f"The proposed fix targets affected file {affected_name}, but the verified failure site is {buggy_name}; remediation location requires review."
             )

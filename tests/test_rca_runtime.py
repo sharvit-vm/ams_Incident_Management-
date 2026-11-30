@@ -73,6 +73,14 @@ class RCARuntimeTests(unittest.TestCase):
         )
         warnings = _semantic_validation_warnings(event, {}, report)
         self.assertTrue(any("remediation location" in warning for warning in warnings))
+        report.proposed_edit_files = ["src/controller/ClientController.java"]
+        self.assertTrue(any("remediation location" in warning for warning in _semantic_validation_warnings(event, {}, report)))
+        report.analysis_facts.citations = [{"file_path": "src/controller/ClientController.java", "start_line": 1,
+                                           "end_line": 1, "excerpt": "source"}]
+        # Assignment bypasses pydantic validation; use a SourceCitation instance.
+        from agents.l3_rca.validation import SourceCitation
+        report.analysis_facts.citations = [SourceCitation(**report.analysis_facts.citations[0])]
+        self.assertEqual(_semantic_validation_warnings(event, {}, report), [])
         report.fix_suggestion = "Validate email in ClientServiceImpl before trim()."
         self.assertEqual(_semantic_validation_warnings(event, {}, report), [])
 
