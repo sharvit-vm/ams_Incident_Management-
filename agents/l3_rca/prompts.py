@@ -66,6 +66,7 @@ Rules:
 - fix_suggestion describes a repair direction supported by the cause, not a proven
   implementation. Keep unresolved implementation risks distinct from uncertainty
   about the observed cause. Do not claim that a patch has been tested.
+- List additional files in proposed_edit_files only when the evidence supports an actual required change in each; affected files are context, not automatically edit targets. Use canonical repository-relative paths and leave the list empty when no additional change is justified.
 - If the evidence supports the file and line but not the semantic cause, say so and
   lower confidence instead of inventing a causal explanation.
 - Separate localization from causality: finding the right file does not prove why
@@ -85,6 +86,7 @@ When you are done reasoning, output a JSON object with exactly these fields:
   "buggy_function": "function_name",
   "buggy_lines": [],
   "affected_files": ["other/file.py"],
+  "proposed_edit_files": [],
   "fix_suggestion": "what needs to change (idea, not actual code)",
   "confidence": "high",
   "reasoning": "step by step reasoning you followed",

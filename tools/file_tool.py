@@ -14,6 +14,7 @@ CLONE_DIR   = os.getenv("CLONE_DIR", "clone")
 TOKEN_LIMIT = 3000
 _ACTIVE_REPO_DIR = ContextVar("active_repo_dir", default=CLONE_DIR)
 _ACTIVE_KNOWLEDGE_ID = ContextVar("active_knowledge_id", default="")
+_ACTIVE_EDIT_SCOPE = ContextVar("active_edit_scope", default=None)
 
 enc = tiktoken.encoding_for_model("gpt-4o-mini")
 
@@ -35,6 +36,12 @@ def set_tool_context(repo_dir: str, knowledge_id: str):
 def reset_tool_context(repo_token, knowledge_token):
     _ACTIVE_KNOWLEDGE_ID.reset(knowledge_token)
     _ACTIVE_REPO_DIR.reset(repo_token)
+
+def set_edit_scope(paths):
+    return _ACTIVE_EDIT_SCOPE.set(frozenset(paths))
+
+def reset_edit_scope(token):
+    _ACTIVE_EDIT_SCOPE.reset(token)
 
 def get_full_path(file_path: str) -> str:
     return os.path.join(_ACTIVE_REPO_DIR.get(), file_path)
@@ -117,6 +124,17 @@ def write_fix(file_path: str, start_line: int, end_line: int, new_code: str) -> 
     Writes a fix to the cloned repo by replacing lines start_line to end_line
     with new_code. Only call this after you have read the file and are sure of the fix.
     """
+    from agents.codefix_scope import validate_edit_scope
+
+    scope = _ACTIVE_EDIT_SCOPE.get()
+    if scope is not None:
+        try:
+            canonical = validate_edit_scope(_ACTIVE_REPO_DIR.get(), [file_path])[0]
+        except (OSError, ValueError):
+            return "[Error] Invalid edit target."
+        if canonical not in scope:
+            return "[Error] Edit target is outside the approved scope."
+        file_path = canonical
     full_path = get_full_path(file_path)
     if not os.path.exists(full_path):
         return f"[Error] File not found: {full_path}"

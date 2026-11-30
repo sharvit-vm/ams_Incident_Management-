@@ -34,6 +34,7 @@ class L3RCAResult(BaseModel):
     buggy_function: str
     buggy_lines: List[int]
     affected_files: List[str]
+    proposed_edit_files: List[str] = Field(default_factory=list, description="Additional files needing edits, not all affected files")
     fix_suggestion: str
     confidence: str
     confidence_score: float = 0.0

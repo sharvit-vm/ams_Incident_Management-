@@ -30,9 +30,10 @@ from github import Github, GithubException
 from config import agent_llm
 from issuelayer.intake.schemas import ErrorEvent
 from agents.rca import RCAResult
+from agents.codefix_scope import validate_changed_files, validate_edit_scope
 from agents.l3_rca.validation import remediation_block_reason
 from agents.skill_loader import build_skill_prompt
-from tools.file_tool import read_file, read_file_range, write_fix, get_token_count, reset_tool_context, set_tool_context
+from tools.file_tool import read_file, read_file_range, write_fix, get_token_count, reset_tool_context, set_tool_context, set_edit_scope, reset_edit_scope
 from tools.neo4j_tool import get_connected_files, get_function_calls, get_file_summary
 from observability.agent_trace import (
     generation_span,
@@ -137,44 +138,34 @@ def _changed_files(repo_dir: str) -> list[str]:
 
 
 def _normalize_repo_path(path: str | None) -> str:
-    return (path or "").replace("\\", "/").strip().lstrip("./")
+    value = (path or "").replace("\\", "/").strip()
+    while value.startswith("./"):
+        value = value[2:]
+    return value
 
 
 def _allowed_fix_files(rca: RCAResult) -> set[str]:
-    # Automatic codefix is intentionally constrained to the primary RCA file.
-    # Related/affected files are evidence for reasoning, not automatic edit targets.
+    # Affected files are context; additional edits must be explicitly proposed.
     buggy_file = _normalize_repo_path(getattr(rca, "buggy_file", ""))
-    return {buggy_file} if buggy_file else set()
+    proposed = getattr(rca, "proposed_edit_files", []) or []
+    return {buggy_file, *(_normalize_repo_path(path) for path in proposed)} if buggy_file else set()
 
 
 def _validate_patch_scope(
     rca: RCAResult,
     changed_files: list[str],
     agent_files_changed: list[str] | None = None,
+    allowed_files: list[str] | None = None,
 ) -> tuple[bool, str, list[str]]:
-    allowed_files = _allowed_fix_files(rca)
+    allowed_files = set(allowed_files) if allowed_files is not None else _allowed_fix_files(rca)
     normalized_changed = [_normalize_repo_path(path) for path in changed_files if _normalize_repo_path(path)]
     normalized_agent_files = [_normalize_repo_path(path) for path in (agent_files_changed or []) if _normalize_repo_path(path)]
 
     if not allowed_files:
         return False, "RCA did not provide a buggy_file, so no safe automatic edit target exists.", sorted(allowed_files)
-    if not normalized_changed:
-        return False, "No files were changed by the patch agent.", sorted(allowed_files)
-
-    changed_set = set(normalized_changed)
-    unexpected = sorted(changed_set - allowed_files)
-    missing_required = sorted(allowed_files - changed_set)
-    if unexpected:
-        return False, f"Patch touched files outside RCA boundary: {', '.join(unexpected)}.", sorted(allowed_files)
-    if missing_required:
-        return False, f"Patch did not modify the RCA buggy_file: {', '.join(missing_required)}.", sorted(allowed_files)
-
-    if normalized_agent_files:
-        agent_set = set(normalized_agent_files)
-        if agent_set != changed_set:
-            return False, "Patch summary files_changed does not match the actual git diff.", sorted(allowed_files)
-
-    return True, "Patch scope matches RCA buggy_file boundary.", sorted(allowed_files)
+    ok, reason = validate_changed_files(_normalize_repo_path(rca.buggy_file), sorted(allowed_files),
+                                        normalized_changed, normalized_agent_files)
+    return ok, reason, sorted(allowed_files)
 
 
 def _discard_worktree_changes(repo_dir: str) -> None:
@@ -365,11 +356,14 @@ def run_code_fix(
     repo_dir: str = CLONE_DIR,
     require_approval: bool = True,
     session_id: str = "",
+    approved_edit_files: list[str] | None = None,
 ) -> CodeFixResult:
     started_at = time.perf_counter()
     incident_id = event.incident_id or event.external_id or ""
     rca_confidence = getattr(rca, "confidence", "")
-    allowed_files = sorted(_allowed_fix_files(rca))
+    allowed_files = sorted(_allowed_fix_files(rca)) if require_approval else (
+        list(approved_edit_files) if approved_edit_files is not None else [_normalize_repo_path(rca.buggy_file)]
+    )
     verification_records: list[dict] = []
 
     log_agent_event(
@@ -431,6 +425,19 @@ def run_code_fix(
             branch_name="",
         )
 
+    try:
+        allowed_files = validate_edit_scope(repo_dir, allowed_files)
+        if _normalize_repo_path(rca.buggy_file) not in allowed_files:
+            raise ValueError("The primary RCA file is absent from the edit scope")
+    except (OSError, ValueError) as exc:
+        return CodeFixResult(
+            success=False,
+            status="BLOCKED",
+            error=f"Invalid code-fix edit scope: {exc}",
+            confidence=rca_confidence,
+            verification_summary="Blocked because the edit scope could not be validated.",
+        )
+
     if str(rca_confidence).lower() == "low":
         verification_records.append(make_evidence_record(
             evidence_id="fix_ev_001",
@@ -469,7 +476,7 @@ def run_code_fix(
             severity=str(event.priority or "medium"),
             confidence=confidence_score,
             recommended_action=rca.fix_suggestion or f"Patch {rca.buggy_file}",
-            expected_impact=f"Create a fix branch and pull request touching {rca.buggy_file}.",
+            expected_impact=f"Create a fix branch and pull request limited to: {', '.join(allowed_files)}.",
             estimated_execution_time="3-5 minutes",
             risk_level="medium" if confidence_score >= 0.65 else "high",
             evidence=[
@@ -482,7 +489,7 @@ def run_code_fix(
             ],
             plan=[
                 {"step": "prepare_branch", "target": event.repo_full_name},
-                {"step": "generate_patch", "target": rca.buggy_file},
+                {"step": "generate_patch", "target": allowed_files},
                 {"step": "verify_diff", "target": repo_dir},
                 {"step": "push_branch_and_open_pr", "target": event.repo_full_name},
             ],
@@ -491,6 +498,7 @@ def run_code_fix(
                 "rca": rca.model_dump() if hasattr(rca, "model_dump") else dict(rca),
                 "knowledge_id": knowledge_id,
                 "repo_dir": repo_dir,
+                "approved_edit_files": allowed_files,
             },
             session_id=session_id or event.id,
             trace_context=current_trace_context(),
@@ -614,6 +622,7 @@ Apply the fix and return your JSON summary. If the safest edit seems to be outsi
             tools=["read_file", "write_fix", "read_file_range", "get_function_calls", "get_file_summary"],
         )
         repo_token, knowledge_token = set_tool_context(repo_dir, knowledge_id)
+        edit_scope_token = set_edit_scope(allowed_files)
         try:
             with trace_span(
                 name="codefix.llm_patch_generation",
@@ -641,6 +650,7 @@ Apply the fix and return your JSON summary. If the safest edit seems to be outsi
                     )
                     update_generation_usage(generation, current_usage())
         finally:
+            reset_edit_scope(edit_scope_token)
             reset_tool_context(repo_token, knowledge_token)
 
         last_message = result["messages"][-1].content
@@ -658,7 +668,7 @@ Apply the fix and return your JSON summary. If the safest edit seems to be outsi
             raise ValueError("Patch summary files_changed must be a list")
         if not agent_files_changed:
             raise ValueError(patch_summary or "Patch agent did not apply a safe edit")
-        scope_ok, scope_reason, scope_allowed = _validate_patch_scope(rca, _changed_files(repo_dir), agent_files_changed)
+        scope_ok, scope_reason, scope_allowed = _validate_patch_scope(rca, _changed_files(repo_dir), agent_files_changed, allowed_files)
         if not scope_ok:
             raise ValueError(f"Unsafe patch scope: {scope_reason} Allowed files: {scope_allowed}")
         verification_records.append(make_evidence_record(
@@ -710,13 +720,13 @@ Apply the fix and return your JSON summary. If the safest edit seems to be outsi
             error=f"Patch generation blocked: {e}",
             branch_name=branch_name,
             confidence=rca_confidence,
-            verification_summary="Blocked because patch output was invalid or outside RCA file boundary.",
+            verification_summary="Blocked because patch output was invalid or outside the approved edit scope.",
             verification_records=verification_records,
         )
 
     # Step 3 - Commit and push
     changed_before_commit = _changed_files(repo_dir)
-    scope_ok, scope_reason, scope_allowed = _validate_patch_scope(rca, changed_before_commit, agent_output.get("files_changed") or [])
+    scope_ok, scope_reason, scope_allowed = _validate_patch_scope(rca, changed_before_commit, agent_output.get("files_changed") or [], allowed_files)
     if not scope_ok:
         _discard_worktree_changes(repo_dir)
         verification_records.append(make_evidence_record(
@@ -743,7 +753,7 @@ Apply the fix and return your JSON summary. If the safest edit seems to be outsi
             error=f"Patch verification blocked: {scope_reason}",
             branch_name=branch_name,
             confidence=rca_confidence,
-            verification_summary="Blocked because changed files did not match RCA buggy_file boundary.",
+            verification_summary="Blocked because changed files did not match the approved edit scope.",
             verification_records=verification_records,
         )
 
@@ -903,6 +913,7 @@ def _execute_code_fix_plan(plan: RemediationPlan) -> dict:
             repo_dir=context.get("repo_dir", CLONE_DIR),
             require_approval=False,
             session_id=session_id,
+            approved_edit_files=context.get("approved_edit_files"),
         )
         observation["output"] = {
             "status": result.status,
